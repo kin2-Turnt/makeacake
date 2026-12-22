@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Make a Cake</title>
+<style>
+:root{--bg:#e8e7de;--card:#f5f3eb;--ink:#3a2f26;--brown:#75573f;--sage:#66745a;--line:#c6c3b2;--on:#f8f6ef}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#23211b;--card:#2f2c25;--ink:#e8e3d6;--brown:#c3a588;--sage:#a5b296;--line:#4b473b;--on:#23211b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Avenir Next",Avenir,"Segoe UI",sans-serif}
+main,header{max-width:720px;margin:auto;padding:16px}
+h1,h2,h3{font-family:"Iowan Old Style",Palatino,Georgia,serif;color:var(--brown);line-height:1.2}
+h1{font-size:2.6rem;margin:8px 0}
+a{color:var(--sage);margin-right:16px}
+label{display:block;margin:12px 0}
+input,select,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+fieldset{border:0;padding:0;margin:16px 0}legend{font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips label{margin:0;cursor:pointer}
+.chips input{width:auto;margin-right:6px}
+.chips span{display:flex;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:24px;background:var(--card)}
+.dot{width:16px;height:16px;border-radius:50%;margin-right:6px;border:1px solid var(--line)}
+button{background:var(--sage);color:var(--on);border:0;border-radius:24px;padding:10px 20px;font:inherit;cursor:pointer;margin:4px 4px 4px 0}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
+#preview{position:sticky;top:0;background:var(--bg);text-align:center;z-index:1;border-bottom:1px solid var(--line)}
+#preview svg{height:150px;max-width:100%}
+[hidden]{display:none!important}
+</style></head><body>
+<header><h1>Make a Cake</h1><a href="#order">Order</a><a href="#reviews">Reviews</a><a href="#baker">Baker login</a></header>
+<main>
+<section id="order">
+  <p>Design your cake. We deliver within Nairobi.</p>
+  <div id="preview"></div>
+  <form id="of">
+    <div id="choices"></div>
+    <label>Size in kg<input name="kg" type="number" min="1" max="15" step="0.5" value="1" required></label>
+    <label>When should it be ready?<input name="due" type="datetime-local" required></label>
+    <label>Anything specific? (message on cake, colours, allergies)<textarea name="notes" rows="3"></textarea></label>
+    <label>Your name<input name="name" required></label>
+    <label>WhatsApp number<input name="phone" type="tel" pattern="[0-9+ ]{9,15}" required></label>
+    <label>Email (optional)<input name="email" type="email"></label>
+    <label>Delivery area in Nairobi<input name="area" placeholder="e.g. Kilimani, near Yaya Centre" required></label>
+    <div class="card" id="quote"></div>
+    <label>M-Pesa code for your deposit<input name="mpesa" required></label>
+    <button>Send my cake request</button>
+  </form>
+</section>
+<section id="reviews" hidden><h2>Reviews</h2><div id="rl"></div>
+  <form id="rf"><h3>Leave a review</h3>
+    <label>Name<input name="name" required></label>
+    <label>Phone number you ordered with<input name="phone" type="tel" required></label>
+    <label>Stars<select name="stars"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>
+    <label>Review<textarea name="body" maxlength="900" required></textarea></label>
+    <button>Send review</button>
+  </form>
+</section>
+<section id="baker" hidden>
+  <form id="lf"><h2>Baker login</h2><p id="demo"></p>
+    <label>Email<input name="email" type="email" required></label>
+    <label>Password<input name="pw" type="password" required></label><button>Log in</button></form>
+  <div id="dash" hidden></div>
+</section>
+</main>
+<script>
+// Fill these from Supabase > Project Settings > API. Empty = demo mode (nothing is saved).
+const SUPABASE_URL = "", SUPABASE_KEY = "";
+
+// Starting menu; she can change prices and limits after logging in.
+let S = {maxPerWeek:4, noticeHours:48, deposit:1000, mpesaNumber:"07XX XXX XXX",
+  flavours:{Vanilla:2000,Chocolate:2300,"Red velvet":2500,Lemon:2200,Carrot:2400},
+  types:{"Round":0,"Two tier":1500,"Square":200},
+  frostings:{"Baker's choice":0,Buttercream:0,"Whipped cream":0,"Cream cheese":300,Fondant:800},
+  toppings:{"Baker's choice":0,Strawberries:400,"Chocolate drip":300,Sprinkles:150,Flowers:600}};
+const flavourColor={Vanilla:"#e6d3a3",Chocolate:"#6b4a36","Red velvet":"#8c4a46",Lemon:"#ddd08a",Carrot:"#b98555"};
+const frostColor={"Baker's choice":"#d8cfbd",Buttercream:"#eadfbe","Whipped cream":"#f4f1ea","Cream cheese":"#e9e2cf",Fondant:"#a9b59a"};
+const topColor={Strawberries:"#9e4b45","Chocolate drip":"#553a2a",Sprinkles:"#7d8f6c",Flowers:"#b98c90"};
+
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const digits=p=>String(p).replace(/\D/g,"").slice(-9);
+let db=null, mem={orders:[],reviews:[]};
+const counted=o=>["confirmed","delivered"].includes(o.status);
+const monday=d=>{const x=new Date(new Date(d).getTime()+3*36e5);x.setUTCDate(x.getUTCDate()-(x.getUTCDay()+6)%7);return x.toISOString().slice(0,10)};
+const when=d=>new Date(d).toLocaleString("en-KE",{timeZone:"Africa/Nairobi",dateStyle:"medium",timeStyle:"short"});
+const must=r=>{if(r.error)throw r.error;return r.data};
+
+async function add(table,row){
+  if(db) return must(await db.from(table).insert(row));
+  if(table==="orders"&&mem.orders.filter(o=>counted(o)&&monday(o.due)===monday(row.due)).length>=S.maxPerWeek) throw Error("That week is fully booked");
+  if(table==="reviews"&&!mem.orders.some(o=>counted(o)&&digits(o.phone)===digits(row.phone))) throw Error("Use the phone number you ordered with");
+  mem[table].push({...row,id:String(Math.random())});
+}
+async function change(table,id,patch){
+  if(db) return must(await db.from(table).update(patch).eq("id",id));
+  const row=mem[table].find(r=>r.id===id);
+  if(patch.status==="confirmed"&&mem.orders.filter(o=>counted(o)&&monday(o.due)===monday(row.due)).length>=S.maxPerWeek) throw Error("That week is fully booked");
+  Object.assign(row,patch);
+}
+
+const chips=(label,key,type)=>`<fieldset><legend>${label}</legend><div class="chips">${Object.entries(S[key]).map(([n,p],i)=>{
+  const c=({flavours:flavourColor,types:{},frostings:frostColor,toppings:topColor})[key][n]||"#cbbfa8";
+  return `<label><span><input type="${type}" name="${key}" value="${esc(n)}" ${type==="radio"&&!i?"checked":""}>${key==="types"?"":`<i class="dot" style="background:${c}"></i>`}${esc(n)}${p?` (${key==="flavours"?"":"+"}${p}${key==="flavours"?"/kg":""})`:""}</span></label>`}).join("")}</div></fieldset>`;
+function menu(){
+  $("#choices").innerHTML=chips("Flavour","flavours","radio")+chips("Type of cake","types","radio")+chips("Frosting","frostings","radio")+chips("Toppings","toppings","checkbox");
+  draw();
+}
+function pick(){
+  const f=new FormData($("#of")), flavour=f.get("flavours"), type=f.get("types"), frosting=f.get("frostings"), toppings=f.getAll("toppings"), kg=+f.get("kg")||1;
+  const total=Math.round((S.flavours[flavour]||0)*kg+(S.types[type]||0)+(S.frostings[frosting]||0)+toppings.reduce((a,t)=>a+(S.toppings[t]||0),0));
+  return {flavour,type,frosting,toppings,kg,total,deposit:S.deposit};
+}
+function draw(){
+  const c=pick(), sq=/square/i.test(c.type), r=sq?2:14, fc=frostColor[c.frosting]||"#ddd2bd", sp=flavourColor[c.flavour]||"#d9c49a";
+  const tier=(x,y,w,h)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${sp}"/><rect x="${x}" y="${y}" width="${w}" height="22" rx="${r}" fill="${fc}"/><rect x="${x}" y="${y+h/2+6}" width="${w}" height="8" fill="${fc}"/>`;
+  const two=/tier/i.test(c.type), top=two?30:72, l=two?85:50, w=two?100:170;
+  let s=(two?tier(85,30,100,56):"")+tier(50,two?86:72,170,two?60:74);
+  const has=t=>c.toppings.includes(t);
+  if(has("Chocolate drip")) for(let i=0;i<8;i++) s+=`<rect x="${l+4+i*(w-16)/7}" y="${top}" width="8" height="${18+i%3*10}" rx="4" fill="${topColor["Chocolate drip"]}"/>`;
+  ["Strawberries","Flowers","Sprinkles"].forEach((t,k)=>{if(has(t))for(let i=0;i<5;i++)s+=`<circle cx="${l+14+i*(w-28)/4+k*5}" cy="${top-k*4}" r="${t==="Sprinkles"?3:7}" fill="${topColor[t]}"/>`});
+  $("#preview").innerHTML=`<svg viewBox="0 0 270 160" role="img" aria-label="Preview of your cake">${s}<rect x="30" y="146" width="210" height="7" rx="3" fill="#8c735c"/></svg>`;
+  $("#quote").innerHTML=`Estimated total: <b>KSh ${c.total}</b> (the baker confirms the final price)<br>Fully refundable deposit: <b>KSh ${S.deposit}</b>. Send by M-Pesa to <b>${esc(S.mpesaNumber)}</b>.<br>Balance is paid on delivery.`;
+}
+$("#of").oninput=draw;
+$("#of").onsubmit=async e=>{
+  e.preventDefault();
+  const f=Object.fromEntries(new FormData(e.target)), due=new Date(f.due+":00+03:00");
+  if(due<Date.now()+S.noticeHours*36e5) return alert(`Please choose a time at least ${S.noticeHours} hours from now.`);
+  try{
+    await add("orders",{name:f.name,phone:f.phone,email:f.email,area:f.area,due:due.toISOString(),notes:f.notes,mpesa:f.mpesa,details:pick(),status:"pending"});
+    alert("Request sent. The baker will confirm on WhatsApp.");e.target.reset();draw();
+  }catch(x){alert(x.message)}
+};
+$("#rf").onsubmit=async e=>{
+  e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  try{await add("reviews",{...f,stars:+f.stars,approved:false});alert("Thank you. Your review will show once approved.");e.target.reset()}catch(x){alert(x.message)}
+};
+async function showReviews(){
+  const rows=db?must(await db.from("public_reviews").select("*").order("created",{ascending:false})):mem.reviews.filter(r=>r.approved);
+  $("#rl").innerHTML=rows.map(r=>`<div class="card">${"★".repeat(r.stars)}<p>${esc(r.body)}</p><b>${esc(r.name)}</b></div>`).join("")||"<p>No reviews yet.</p>";
+}
+
+let logged=false;
+async function dash(){
+  const orders=db?must(await db.from("orders").select("*").order("due")):[...mem.orders].sort((a,b)=>a.due.localeCompare(b.due));
+  const reviews=db?must(await db.from("reviews").select("*").eq("approved",false)):mem.reviews.filter(r=>!r.approved);
+  const btn=(t,id,v,l)=>`<button data-t="${t}" data-id="${esc(id)}" data-v="${v}">${l}</button>`;
+  const card=o=>{const d=o.details;return `<div class="card"><b>${esc(when(o.due))}</b> (${esc(o.status)})<br>${esc(o.name)}, ${esc(o.area)}<br>${esc(d.kg)} kg ${esc(d.flavour)}, ${esc(d.type)}, ${esc(d.frosting)}<br>Toppings: ${esc(d.toppings.join(", ")||"none")}<br>Notes: ${esc(o.notes||"none")}<br>KSh ${esc(d.total)}, deposit ${esc(d.deposit)}, M-Pesa ${esc(o.mpesa)}<br><a href="https://wa.me/254${digits(o.phone)}" target="_blank">WhatsApp ${esc(o.phone)}</a>${esc(o.email)}<br>${o.status==="pending"?btn("orders",o.id,"confirmed","Confirm"):""}${o.status==="confirmed"?btn("orders",o.id,"delivered","Delivered"):""}${["pending","confirmed"].includes(o.status)?btn("orders",o.id,"cancelled","Cancel"):""}</div>`};
+  const weeks={};orders.filter(o=>o.status==="confirmed").forEach(o=>(weeks[monday(o.due)]??=[]).push(o));
+  const booked=w=>orders.filter(o=>counted(o)&&monday(o.due)===w).length;
+  const lines=k=>Object.entries(S[k]).map(([n,p])=>`${n} = ${p}`).join("\n");
+  $("#dash").innerHTML=`<h2>New requests</h2>${orders.filter(o=>o.status==="pending").map(card).join("")||"<p>None.</p>"}
+  <h2>Work sheet</h2>${Object.keys(weeks).sort().map(w=>`<h3>Week of ${w}: ${booked(w)} of ${S.maxPerWeek} booked</h3>${weeks[w].map(card).join("")}`).join("")||"<p>No confirmed orders.</p>"}
+  <h2>Reviews to approve</h2>${reviews.map(r=>`<div class="card">${"★".repeat(r.stars)} ${esc(r.name)}<p>${esc(r.body)}</p>${btn("reviews",r.id,"yes","Confirm")}</div>`).join("")||"<p>None.</p>"}
+  <h2>Settings</h2><form id="sf">${[["maxPerWeek","Max orders per week"],["noticeHours","Hours of notice needed"],["deposit","Deposit (KSh)"],["mpesaNumber","M-Pesa number"]].map(([k,l])=>`<label>${l}<input name="${k}" value="${esc(S[k])}" required></label>`).join("")}
+  ${[["flavours","Flavours (price per kg)"],["types","Cake types (extra cost)"],["frostings","Frostings (extra cost)"],["toppings","Toppings (extra cost)"]].map(([k,l])=>`<label>${l}<textarea name="${k}" rows="5">${esc(lines(k))}</textarea></label>`).join("")}<button>Save settings</button></form>`;
+  $("#sf").onsubmit=async e=>{
+    e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+    for(const k of ["maxPerWeek","noticeHours","deposit"]) f[k]=Number(f[k])||0;
+    for(const k of ["flavours","types","frostings","toppings"]) f[k]=Object.fromEntries(f[k].split("\n").filter(l=>l.trim()).map(l=>{const [n,p]=l.split("=");return [n.trim(),Number(p)||0]}));
+    try{if(db)must(await db.from("settings").update({data:f}).eq("id",1));S=f;menu();await dash();alert("Saved")}catch(x){alert(x.message)}
+  };
+}
+$("#dash").onclick=async e=>{
+  const {t,id,v}=e.target.dataset;if(!t)return;
+  try{await change(t,id,t==="orders"?{status:v}:{approved:true});await dash()}catch(x){alert(x.message)}
+};
+$("#lf").onsubmit=async e=>{
+  e.preventDefault();const f=new FormData(e.target);
+  try{
+    if(db){must(await db.auth.signInWithPassword({email:f.get("email"),password:f.get("pw")}));
+      if(!must(await db.rpc("is_baker"))) throw Error("This account is not the baker's")}
+    logged=true;$("#lf").hidden=true;$("#dash").hidden=false;await dash();
+  }catch(x){alert(x.message)}
+};
+async function route(){
+  const p=["reviews","baker"].includes(location.hash.slice(1))?location.hash.slice(1):"order";
+  ["order","reviews","baker"].forEach(i=>$("#"+i).hidden=i!==p);
+  if(p==="reviews") await showReviews();
+  if(p==="baker"&&logged) await dash();
+}
+(async()=>{
+  if(SUPABASE_URL){
+    await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";s.onload=ok;s.onerror=no;document.head.append(s)});
+    db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+    Object.assign(S,must(await db.from("settings").select("data").eq("id",1).single()).data);
+  } else $("#demo").textContent="Demo mode: type any email and password.";
+  menu();onhashchange=route;route();
+})();
+</script></body></html>
